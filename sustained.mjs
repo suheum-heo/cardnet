@@ -1,3 +1,35 @@
+import { request, Agent } from "node:http";
+const native = import.meta.main && process.env.HTTP_DRIVER === "native";
+const pool = new Agent({ keepAlive: true });
+function nativeCall(path, opts) {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      base + path,
+      {
+        method: opts.method,
+        headers: opts.headers,
+        signal: opts.signal,
+        agent: pool,
+      },
+      (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => (text += chunk));
+        res.on("error", reject);
+        res.on("end", () =>
+          resolve({
+            ok: res.statusCode >= 200 && res.statusCode < 300,
+            status: res.statusCode,
+            headers: { get: (name) => res.headers[name] },
+            json: () => JSON.parse(text),
+          }),
+        );
+      },
+    );
+    req.on("error", reject);
+    req.end(opts.body);
+  });
+}
 import { setTimeout as sleep } from "node:timers/promises";
 import { orderedKey } from "./idempotency.mjs";
 const keys = process.env.ORDERED_KEYS === "1" ? "v7" : "v4";
@@ -7,7 +39,7 @@ export const base =
     : "http://127.0.0.1:18080/api/";
 export const responses = new Map();
 export async function call(path, body, key) {
-  const r = await fetch(base + path, {
+  const opts = {
     method: body ? "POST" : "GET",
     body: body && JSON.stringify(body),
     headers: {
@@ -15,7 +47,10 @@ export async function call(path, body, key) {
         key || (keys === "v7" ? orderedKey() : crypto.randomUUID()),
     },
     signal: AbortSignal.timeout(10000),
-  });
+  };
+  const r = native
+    ? await nativeCall(path, opts)
+    : await fetch(base + path, opts);
   if (!r.ok) throw Error("HTTP " + r.status);
   const replica = r.headers.get("x-cardnet-replica");
   if (path === "payment" && replica)
@@ -97,6 +132,8 @@ if (import.meta.main) {
     JSON.stringify({
       clients,
       keys,
+      driver: native ? "native" : "fetch",
+      replicas: Object.fromEntries(responses),
       seconds,
       cycles,
       errors,

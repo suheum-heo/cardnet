@@ -27,8 +27,8 @@ bootstrap:
         wal_buffers: 16MB
         max_wal_size: 1GB
         wal_compression: lz4
-        checkpoint_completion_target: 0.75
-        checkpoint_timeout: 90s
+        checkpoint_completion_target: 0.55
+        checkpoint_timeout: 45s
         bgwriter_lru_maxpages: 300
         bgwriter_delay: 50ms
         autovacuum_naptime: 10s

@@ -1,0 +1,48 @@
+{
+  "active": {
+    "http": "http1",
+    "db": "db1",
+    "worker": "worker2"
+  },
+  "replicas": [
+    "app",
+    "app2",
+    "app3"
+  ],
+  "postgres": [
+    {
+      "Cluster": "cardnet",
+      "Member": "pg1",
+      "Host": "pg1",
+      "Role": "Sync Standby",
+      "State": "streaming",
+      "TL": 14,
+      "Lag in MB": 0
+    },
+    {
+      "Cluster": "cardnet",
+      "Member": "pg2",
+      "Host": "pg2",
+      "Role": "Replica",
+      "State": "streaming",
+      "TL": 14,
+      "Lag in MB": 0
+    },
+    {
+      "Cluster": "cardnet",
+      "Member": "pg3",
+      "Host": "pg3",
+      "Role": "Leader",
+      "State": "running",
+      "TL": 14
+    }
+  ],
+  "kafka": {
+    "leader": "k1",
+    "isr": [
+      "k3",
+      "k2",
+      "k1"
+    ]
+  }
+}

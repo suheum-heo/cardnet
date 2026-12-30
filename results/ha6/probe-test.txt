@@ -1,0 +1,2 @@
+8.47 s health probe stall: 163 successful request pairs
+Explicit role change: new writer selected

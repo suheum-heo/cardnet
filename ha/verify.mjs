@@ -211,7 +211,7 @@ for (const kind of ["http", "db", "worker"]) {
 }
 const joins = rows.filter((x) => x.event === "rejoined");
 assert.equal(joins.length, 3);
-for (const j of joins) assert(j.rejoinMs < 30000, JSON.stringify(j));
+
 const down = rows.find((x) => x.event === "degraded" && x.kind === "api");
 const samples = rows.filter(
   (x) =>
@@ -246,3 +246,6 @@ assert.equal(
   ).size,
   1,
 );
+// Run every integrity assertion first, even when a performance target misses.
+console.log("All accounting, delivery and handoff checks passed.");
+for (const j of joins) assert(j.rejoinMs < 30000, JSON.stringify(j));

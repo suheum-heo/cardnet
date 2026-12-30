@@ -34,14 +34,14 @@ func TestDelivery(t *testing.T) {
 		hash [32]byte
 		seen bool
 	}
-	want := map[string]expected{}
+	want := map[int64]expected{}
 	for rows.Next() {
 		var id int64
 		var b []byte
 		if err = rows.Scan(&id, &b); err != nil {
 			t.Fatal(err)
 		}
-		want[strconv.FormatInt(id, 10)] = expected{hash: sha256.Sum256(b)}
+		want[id] = expected{hash: sha256.Sum256(b)}
 	}
 	if err = rows.Err(); err != nil {
 		t.Fatal(err)
@@ -58,10 +58,13 @@ func TestDelivery(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%d of %d missing: %v", count-unique, count, err)
 		}
-		id := string(m.Key)
+		id, parseErr := strconv.ParseInt(string(m.Key), 10, 64)
+		if parseErr != nil || id < 1 || strconv.FormatInt(id, 10) != string(m.Key) {
+			t.Fatalf("noncanonical event key at offset %d", m.Offset)
+		}
 		b, ok := want[id]
 		if !ok || b.hash != sha256.Sum256(m.Value) {
-			t.Fatalf("unknown or mismatched event %s", id)
+			t.Fatalf("unknown or mismatched event %d", id)
 		}
 		if b.seen {
 			duplicates++

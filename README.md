@@ -21,6 +21,25 @@ The browser edition compiles the Go payment rules to WebAssembly. Data stays in 
 - **Availability.** The [single-host HA lab](ha/README.md) adds three APIs, redundant proxies and workers, synchronous PostgreSQL replication, Patroni, etcd, WAL archiving and three Kafka brokers.
 - **Verification.** The [fault runner](ha/soak.mjs) records per-client digests for independent replay. The [verifier](ha/verify.mjs) compares each PostgreSQL member, every Kafka event and the downstream projection.
 
+## Performance and fault testing
+
+The [benchmark report](results/ha6/report.md) separates paced traffic from unpaced capacity. Each operation is a successful API call. One payment lifecycle takes several calls.
+
+| Workload | Clients | Operations/s | p99 |
+|---|---:|---:|---:|
+| Unpaced, random UUIDs | 12 | 1,632 | 33.98 ms |
+| Unpaced, ordered UUIDs | 12 | 2,190 | 21.83 ms |
+| Unpaced, ordered UUIDs with node:http | 12 | 2,729 | 19.08 ms |
+| Follow-up, ordered UUIDs with fetch | 12 | 1,954 | 27.00 ms |
+| Unpaced capacity, ordered UUIDs | 64 | 3,567 | 81.05 ms |
+| 30 minutes with 11 outages | 12 | 474 | 53.50 ms |
+
+The native HTTP trial used keep-alive and the same proxy, request payloads and state checks as the fetch trials. These are single-host measurements. See [reproduction instructions](ha/README.md#reproduce-the-12-client-throughput-test).
+
+The failure run completed 853,700 calls across 170,740 payments with 123 retries and zero terminal errors. Every acknowledged operation matched all three database copies. One replica rejoin exceeded its 30-second target. The longest completion gap fell from 8.47 to 6.33 seconds. The [incident analysis](ha/availability.md) explains what the routing fix covers and where the shared Docker host still matters.
+
+The main index optimization was client-side. Time-ordered UUIDv7 keys kept new entries near each other in the durable idempotency index. In two 64-client trials, total WAL per call fell from 5,413 to 1,912 bytes. Both trials included one checkpoint. Existing random keys continue to work.
+
 ## Run locally
 
 Requires Node 22.18+, OpenSSL, Docker Compose and port 8080. Keep the generated local credentials together with your Docker volumes. Do not expose these development services to the internet.

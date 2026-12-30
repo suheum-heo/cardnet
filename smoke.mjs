@@ -6,11 +6,11 @@ try {
     viewport: { width: 1360, height: 920 },
   });
   page.on("pageerror", (e) => console.error(e));
-  await page.goto(process.argv[2]||"http://localhost:8080");
+  await page.goto(process.argv[2] || "http://localhost:8080");
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click({ timeout: 5000 });
   await page.getByText("Network overview").waitFor({ timeout: 5000 });
-  await page.evaluate(()=>document.fonts.ready);
+  await page.evaluate(() => document.fonts.ready);
   for (let width of [1360, 390]) {
     await page.setViewportSize({ width, height: 920 });
     await page.screenshot({ path: "/tmp/cardnet" + width + ".png" });

@@ -43,7 +43,7 @@ Run `node ha/check.mjs` to see active owners. Owner files are diagnostic and may
 Existing clusters need this dynamic configuration change to match bootstrap. Verify settings on each server after reload. More frequent checkpoints limit rewind distance and can add write overhead. The smaller local WAL floor increases reliance on the archive for extended outages.
 
 ```sh
-./ha/ctl exec -T pg1 patronictl -c /etc/cardnet.yml edit-config cardnet --pg checkpoint_timeout=90s --pg checkpoint_completion_target=0.75 --pg autovacuum_naptime=10s --pg backend_flush_after=512kB --pg wal_keep_size=256MB --pg max_wal_size=1GB --force
+./ha/ctl exec -T pg1 patronictl -c /etc/cardnet.yml edit-config cardnet --pg checkpoint_timeout=45s --pg checkpoint_completion_target=0.55 --pg autovacuum_naptime=10s --pg backend_flush_after=512kB --pg wal_keep_size=256MB --pg max_wal_size=1GB --force
 ```
 
 ## Health checks and performance
@@ -53,6 +53,15 @@ The HTTP proxy checks /livez, which tests the API process independently of share
 Run `python3 ha/probe-test.py` after building the lab image. The test uses a separate Docker network namespace without external networking. It delays role checks for 8.47 seconds, makes shared readiness unavailable, keeps backends functional, then changes the primary and verifies routing. No database or real cluster member is paused.
 
 The browser uses ordered UUIDv7 request keys. The default benchmark retains UUIDv4 for historical comparison. The ordered variant keeps its timestamp prefix across retries. Both variants use the same durable token checks, SQL constraints and synchronous commit policy. The writer pools up to 64 requests rather than splitting batches by card. Autovacuum checks more often to reclaim short-lived outbox rows.
+
+## Reproduce the 12-client throughput test
+
+Run these commands separately on an idle lab. Each generates new payments. The first uses the Node HTTP driver with connection reuse. The second uses fetch. Both validate the response status for each payment before issuing the reversal. These trials are separate from the 30-minute failure workload.
+
+```sh
+HTTP_DRIVER=native ORDERED_KEYS=1 ./ha/measure.sh 12 local-native
+ORDERED_KEYS=1 ./ha/measure.sh 12 local-fetch
+```
 
 ## Repeat the benchmark
 
@@ -65,7 +74,7 @@ node ha/check.mjs
 ./ha/run.sh
 ```
 
-The script runs the 30-minute fault schedule, three 90-second benchmarks and full verification. It reads historical reference files from results/ha5 and the pre-run files under results/ha6. The earlier experiments use different builds. Leave their inputs in place. To measure a separate capacity point, run `ORDERED_KEYS=1 ./ha/measure.sh 64 mylabel` using a new label. Measurements include asynchronous worker I/O. Reserve disk space for all three database copies and the WAL archive.
+The script runs the 30-minute fault schedule, five 90-second benchmarks including two client-driver trials and full verification. It reads historical reference files from results/ha5 and the pre-run files under results/ha6. The earlier experiments use different builds. Leave their inputs in place. To measure a separate capacity point, run `ORDERED_KEYS=1 ./ha/measure.sh 64 mylabel` using a new label. Measurements include asynchronous worker I/O. Reserve disk space for all three database copies and the WAL archive.
 
 Rejoin time starts immediately before the Compose start command. It ends at the first healthy Patroni poll showing a running leader, two streaming members with zero reported lag in MB and a synchronous standby. This includes startup and polling delays. The check uses Patroni’s rounded lag metric. Each database rejoin must take under 30 seconds. The API outage check requires both surviving instances to complete payments during the outage and all three to serve traffic again afterward.
 
@@ -75,7 +84,7 @@ Use `./ha/ctl stop` to stop the lab and `./ha/ctl start` to resume all services.
 
 Run `./ha/profile.sh mylabel` from the root to produce 90 seconds of unpaced payments and reversals, periodic PostgreSQL I/O snapshots, wait samples and settings under results/ha3. The script forces a checkpoint before measurement and another around 40 seconds into the test. It must run without a concurrent fault controller. The snapshots contain cumulative primary counters. Subtract the initial reading, normalize by completed calls, and use only intervals on the same running primary. The sampler used during the soak records counters separately for each server. Server restarts reset some statistics. Sampling errors from stopped members during outages are expected. A PostgreSQL checkpoint's write phase includes intentional pacing, so the reported write duration is not device busy time.
 
-The recorded before run used the earlier implementation with tracking enabled on a database containing 260,664 payments. The tuned run switched to grouped writes, a compact outbox, a durable Kafka projection, LZ4 WAL compression, a 3 GB maximum WAL target and a more active background writer. The final configuration also increased shared_buffers from 128 to 256 MB and wal_buffers from 4 to 16 MB. An offline reindex of the existing events_token_key reduced its size from 210 to 91 MB. The table had grown from repeated flag updates. Do not run an offline reindex against live traffic. The measurements include the combined effects of these changes, cache state and increasing history.
+An earlier profiling experiment used the earlier implementation with tracking enabled on a database containing 260,664 payments. The tuned run switched to grouped writes, a compact outbox, a durable Kafka projection, LZ4 WAL compression, a 3 GB maximum WAL target and a more active background writer. The final configuration also increased shared_buffers from 128 to 256 MB and wal_buffers from 4 to 16 MB. An offline reindex of the existing events_token_key reduced its size from 210 to 91 MB. The table had grown from repeated flag updates. Do not run an offline reindex against live traffic. The measurements include the combined effects of these changes, cache state and increasing history.
 
 New clusters read bootstrap settings from the generated patroni.yml. Existing HA deployments use the dynamic settings in etcd. Stop old app writers before upgrading schema. Apply the reviewed values with patronictl edit-config, restart PostgreSQL members as required for shared memory changes and inspect every member before starting the app. Keep synchronous_commit, fsync and full_page_writes enabled. These settings were sized for this machine. Account for memory on all three nodes.
 
@@ -84,7 +93,7 @@ New clusters read bootstrap settings from the generated patroni.yml. Existing HA
 - Each PostgreSQL 16 instance runs Patroni. Three etcd members provide the leader lease. HAProxy forwards connections only to the node whose Patroni /primary endpoint is healthy. It closes old sessions on demotion. Strict synchronous replication requires one standby flush in addition to the primary. Patroni can assign another synchronous standby and promote an eligible synchronous member. The former primary can rejoin using pg_rewind. The soak runner only stops and restarts containers. It never invokes promotion or leader selection.
 - Three KRaft brokers also serve as controllers. Writes require acknowledgements from all in-sync replicas and at least two in sync. The publisher bootstraps through all three. A transaction can commit while Kafka is unavailable. Pending events remain in PostgreSQL for at-least-once publication. Each event ID is a deduplication key.
 - These mechanisms protect against the single process outages exercised here. They provide no independent host or disk failure domains. A worker handoff can delay event delivery while API writes accumulate in the outbox. Host power loss, network partitions, complete backup restoration and simultaneous quorum loss remain untested. Without an eligible synchronous standby, writes can block. A client must retry ambiguous results using the original idempotency key. The load generator allows a longer retry budget than the interactive UI.
-- The 90-second benchmark is closed-loop and unpaced, with 12 clients and two calls per payment. The 30-minute soak paces 12 workers to one cycle per worker every 120 ms, at most 100 cycles or 500 API operations per second. Each payment is authorized, captured, cleared, settled and refunded or charged back. Clients wait for a response before moving forward. Throughput falls during an outage and does not model an unbounded queue of arriving requests. Latencies include retry delays, with separate longest gaps and outage observations. The ten-second queue samples can miss peaks.
+- The 90-second benchmark is closed-loop and unpaced, with 12 clients by default and two calls per payment. The 30-minute soak paces 12 workers to one cycle per worker every 120 ms, at most 100 cycles or 500 API operations per second. Each payment is authorized, captured, cleared, settled and refunded or charged back. Clients wait for a response before moving forward. Throughput falls during an outage and does not model an unbounded queue of arriving requests. Latencies include retry delays, with separate longest gaps and outage observations. The ten-second queue samples can miss peaks.
 - The verifier waits for replication and outbox drain, checks all three SQL copies, and matches per-client digests of request key, transaction ID and status against each copy. It checks every journal stage, fees, FX and final state. The Kafka test reads the whole single-partition topic, compares payload hashes to PostgreSQL and reports duplicate deliveries separately. It runs against a quiescent cluster.
 
 The additional rejoin probe stops the current primary for 45 seconds, requests a checkpoint on the promoted primary, verifies that all replicas return and reverses its test payment. Failures of the recovery deadline are retained in the soak log. The verifier returns nonzero in that case, even if all individual payment and ledger checks pass. The original incident notes document the assisted rebuild and separate continuation of the outage schedule.
@@ -113,4 +122,4 @@ The preflight stops the asynchronous replica, creates a restore point on a new s
 ./ha/ctl exec -T pg1 psql -U postgres -c "select archived_count,failed_count,last_failed_wal,last_archived_time from pg_stat_archiver"
 ```
 
-The 2 GB wal_keep_size is a minimum for the local WAL directory. The separate archive has no automatic expiry. Monitor space before repeated tests and keep the volume with the associated cluster. Archiving onto the same host does not protect against losing that host. A recovery plan for a production deployment also needs independent base backups, off-host storage, a retention policy tied to backup coverage and restore drills.
+The 256 MB wal_keep_size is a minimum for the local WAL directory. The separate archive has no automatic expiry. Monitor space before repeated tests and keep the volume with the associated cluster. Archiving onto the same host does not protect against losing that host. A recovery plan for a production deployment also needs independent base backups, off-host storage, a retention policy tied to backup coverage and restore drills.

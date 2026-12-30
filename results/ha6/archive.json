@@ -1,0 +1,31 @@
+{
+  "segment": "0000000E00000006000000EA",
+  "leader": "pg3",
+  "byteMatch": true,
+  "archiveStats": [
+    {
+      "Member": "pg1",
+      "files": 1781,
+      "bytes": 29880221696,
+      "failed": 0,
+      "mode": "on",
+      "restore": "python3 /opt/cardnet/wal.py restore %f %p"
+    },
+    {
+      "Member": "pg2",
+      "files": 1781,
+      "bytes": 29880221696,
+      "failed": 0,
+      "mode": "on",
+      "restore": "python3 /opt/cardnet/wal.py restore %f %p"
+    },
+    {
+      "Member": "pg3",
+      "files": 1781,
+      "bytes": 29880221696,
+      "failed": 0,
+      "mode": "on",
+      "restore": "python3 /opt/cardnet/wal.py restore %f %p"
+    }
+  ]
+}

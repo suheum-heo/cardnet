@@ -28,6 +28,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: node --test idempotency.test.mjs
       - run: go test ./... && go vet ./...
       - run: python3 -B -m unittest discover -s ha
       - run: ./build-demo.sh

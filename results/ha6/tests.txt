@@ -1,0 +1,26 @@
+=== RUN   TestDuplicateDelivery
+    consumer_test.go:20: requires idle HA lab
+--- SKIP: TestDuplicateDelivery (0.00s)
+=== RUN   TestConcurrentPayments
+    consumer_test.go:93: requires idle HA lab
+--- SKIP: TestConcurrentPayments (0.00s)
+=== RUN   TestDelivery
+    delivery_test.go:83: verified 8694804 distinct PostgreSQL events in Kafka, 1388 duplicate deliveries
+--- PASS: TestDelivery (91.07s)
+=== RUN   TestSoakReconciliation
+=== RUN   TestSoakReconciliation/pg1
+    ha_test.go:181: matched 853700 acknowledged operations and 170740 final payments
+=== RUN   TestSoakReconciliation/pg2
+    ha_test.go:181: matched 853700 acknowledged operations and 170740 final payments
+=== RUN   TestSoakReconciliation/pg3
+    ha_test.go:181: matched 853700 acknowledged operations and 170740 final payments
+--- PASS: TestSoakReconciliation (62.01s)
+    --- PASS: TestSoakReconciliation/pg1 (21.10s)
+    --- PASS: TestSoakReconciliation/pg2 (21.67s)
+    --- PASS: TestSoakReconciliation/pg3 (19.22s)
+=== RUN   TestLifecycle
+--- PASS: TestLifecycle (0.00s)
+=== RUN   TestLimits
+--- PASS: TestLimits (0.00s)
+PASS
+ok  	cardnet	153.118s
