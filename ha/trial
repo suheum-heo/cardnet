@@ -1,0 +1,6 @@
+#!/bin/sh
+export CARDNET_HA_PROJECT=cardnet-ha-trial
+export CARDNET_COMPILED=1
+export CARDNET_RESULTS=${CARDNET_RESULTS:-results/ha7}
+unset ORDERED_KEYS HTTP_DRIVER
+exec "$@"

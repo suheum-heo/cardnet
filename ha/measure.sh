@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-dir="results/ha6"
+dir="${CARDNET_RESULTS:-results/ha6}"
 n=$1
 label=$2
 mkdir -p "$dir"
@@ -11,6 +11,8 @@ profile(){
  ./ha/ctl exec -T "$leader" psql -U postgres -At -v ON_ERROR_STOP=1 <ha/profile.sql >>"$dir/$label-io.jsonl"
 }
 profile
-HA_BENCH=1 node sustained.mjs 90 "$n" >"$dir/$label.jsonl"
+status=0
+HA_BENCH=1 node sustained.mjs 90 "$n" >"$dir/$label.jsonl" || status=$?
 profile
 tail -1 "$dir/$label.jsonl"
+exit "$status"

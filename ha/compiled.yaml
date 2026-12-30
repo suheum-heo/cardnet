@@ -1,0 +1,36 @@
+# Overlay for repeatable fault runs. Build once, before starting any replicas.
+services:
+  pg1: &database
+    mem_limit: 1024m
+    memswap_limit: 1024m
+  pg2: *database
+  pg3: *database
+  k1: &broker
+    mem_limit: 640m
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx256m"
+      KAFKA_JVM_PERFORMANCE_OPTS: "-server -XX:+UseSerialGC -XX:ActiveProcessorCount=2"
+      KAFKA_NUM_IO_THREADS: 3
+      KAFKA_NUM_NETWORK_THREADS: 2
+  k2: *broker
+  k3: *broker
+  app: &api
+    command: ["/opt/bin/cardnet"]
+    volumes: ["binaries:/opt/bin:ro"]
+  app2: *api
+  app3: *api
+  worker: &worker
+    command: ["sh","ha/active.sh","worker","/opt/bin/cardnet"]
+    volumes: ["binaries:/opt/bin:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", 'if [ "$$(cat /run/cardnet/worker.owner)" != "$$INSTANCE" ]; then test -x /opt/bin/cardnet; else wget -qO- http://127.0.0.1:8080/ready; fi']
+  worker2: *worker
+  compiler:
+    image: golang:1.25-alpine
+    working_dir: /app
+    profiles: ["tools"]
+    environment: {GOMAXPROCS: "3"}
+    volumes: ["..:/app:ro", "mod:/go", "build:/root/.cache/go-build","binaries:/opt/bin"]
+    command: ["go","build","-buildvcs=false","-o","/opt/bin/",".","./cmd/broker-status"]
+volumes:
+  binaries: {}

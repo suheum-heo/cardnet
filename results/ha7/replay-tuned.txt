@@ -1,0 +1,7 @@
+=== RUN   TestDuplicateDelivery
+    consumer_test.go:83: Rejected conflicting payload, skipped 128 replays, status counts and amounts unchanged
+--- PASS: TestDuplicateDelivery (0.28s)
+=== RUN   TestConcurrentPayments
+--- PASS: TestConcurrentPayments (0.03s)
+PASS
+ok  	cardnet	0.329s

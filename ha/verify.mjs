@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { check } from "./failures.mjs";
 process.env.HA_BENCH = "1";
 const { call } = await import("../sustained.mjs");
-const dir = "results/ha6/";
+const dir = (process.env.CARDNET_RESULTS || "results/ha6") + "/";
 const rows = readFileSync(dir + "soak.jsonl", "utf8")
   .trim()
   .split("\n")

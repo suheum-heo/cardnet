@@ -148,7 +148,7 @@ func main() {
 		key = "client:" + key
 		ctx := r.Context()
 		useCache := time.Now().UnixMilli() >= bypassUntil.Load()
-		if useCache && hint(key).Load() > time.Now().UnixMilli() {
+		if useCache && possiblyCached(key) {
 			cc, cancel := context.WithTimeout(ctx, 120*time.Millisecond)
 			b, e := cache.Get(cc, key).Result()
 			cancel()

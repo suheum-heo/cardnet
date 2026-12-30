@@ -24,6 +24,11 @@ export async function pg(skip) {
 }
 export async function kafka(skip) {
   let host = other("k", skip);
+  if (process.env.CARDNET_COMPILED === "1") {
+    return JSON.parse(
+      await ctl("exec", "-T", "app", "/opt/bin/broker-status", host + ":9092"),
+    );
+  }
   let desc = await ctl(
     "exec",
     "-T",

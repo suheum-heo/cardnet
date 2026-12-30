@@ -1,2 +1,5 @@
 #!/bin/sh
-exec docker compose --env-file "$(dirname "$0")/../.env" -p cardnet-ha-wal -f "$(dirname "$0")/compose.yaml" "$@"
+if [ "$CARDNET_COMPILED" = 1 ]; then
+  set -- -f "$(dirname "$0")/compiled.yaml" "$@"
+fi
+exec docker compose --env-file "$(dirname "$0")/../.env" -p "${CARDNET_HA_PROJECT:-cardnet-ha-wal}" -f "$(dirname "$0")/compose.yaml" "$@"

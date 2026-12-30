@@ -1,5 +1,5 @@
 -- Switch writers together. Preserve unsent rows from the original schema.
-create table if not exists payments(id text primary key,card text,status text,usd bigint,at bigint,body text);
+create table if not exists payments(id text primary key,card text,status text,usd bigint,at bigint,body text) with (fillfactor=80);
 create index if not exists recent on payments(at desc);
 create table if not exists events(id bigserial primary key,token text unique,request text,body text);
 create table if not exists outbox(id bigint primary key)
@@ -27,7 +27,7 @@ create or replace function apply_payment(
 ) returns text language plpgsql as $$
 declare saved events%rowtype; eid bigint;
 begin
-  -- Called only through apply_changes, which locks the complete key set first.
+  -- apply_changes holds the network writer lock through commit.
   select * into saved from events where token=k;
   if found then
     if saved.request<>req then return 'Key reused with different request'; end if;
@@ -63,21 +63,17 @@ insert into consumer_cursor values (0,0,0) on conflict do nothing;
 
 create table if not exists simulation(singleton boolean primary key check(singleton),live boolean not null);
 
--- Cache the batch plan per session. Lock the entire set in a consistent
--- order, including when a worker handoff overlaps fallback API writes.
+-- The worker is the sole normal writer. During failover, API fallbacks
+-- can overlap it. Fence whole batches rather than sorting and acquiring
+-- locks per payment. This matches the existing single writer topology.
 create or replace function apply_changes(jsonb) returns table(batch_position bigint, result text)
 language plpgsql as $$
 begin
- return query with items as materialized (
- select x,ord from jsonb_array_elements($1::jsonb) with ordinality as j(x,ord)
- ), locks as materialized (
- select pg_advisory_xact_lock(k) from (
- select hashtextextended(x->>'Key',0) k from items
- union select hashtextextended(x->>'Card',1) from items order by 1
- ) keys
- )
+ perform pg_advisory_xact_lock(167,1);
+ return query
  select ord, apply_payment(x->>'Key',x->>'Req',x->>'ID',x->>'Card',
  (x->>'Amount')::bigint,(x->>'At')::bigint,x->>'Prior',x->>'Status',
  x->>'Payload',x->>'Declined',(x->>'Limit')::bigint,x->>'Problem')
- from items where (select count(*) from locks)>0 order by ord;
+ from jsonb_array_elements($1) with ordinality as items(x,ord)
+ order by ord;
 end $$;

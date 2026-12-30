@@ -2,7 +2,33 @@
 
 This separate Compose project runs on one Docker host. It has its own PostgreSQL, Kafka, Redis and build volumes. The app is exposed only at http://127.0.0.1:19080. The regular development stack on port 8080 can stay running. Use synthetic data only. The cluster uses plaintext traffic and lab credentials on its internal network.
 
-The current Compose project is `cardnet-ha-wal`. The earlier `cardnet-ha` volumes are independent. Stop any application using port 19080 before starting this project. Keep the previous measurements in place for comparison. The original app and HA lab do not share payment data.
+The default Compose project is `cardnet-ha-wal`. The earlier `cardnet-ha` volumes are independent. Stop any application using port 19080 before starting this project. Keep the previous measurements in place for comparison. The original app and HA lab do not share payment data.
+
+## Reproduce the compiled trial
+
+The trial wrapper selects a separate project named `cardnet-ha-trial`, clears alternate client drivers and key formats, and uses the same port as the default project. Run only one HA project at a time. Use the prerequisites below. On a fresh checkout run `./init-lab.sh` and build the Patroni image first. Keep sufficient free space for all three database copies, the archive and Kafka.
+
+```sh
+export CARDNET_RESULTS=results/my-trial
+./ha/trial ./ha/prepare.sh
+./ha/trial ./ha/measure.sh 12 before
+./ha/trial ./ha/run-trial.sh
+./ha/trial node ha/trial-report.mjs before
+```
+
+Preparation builds Go once, provisions the topic, tunes the trial cluster and injects duplicate Kafka records for verification. Use `./ha/trial ./ha/install-trial.sh` after changing Go or embedded SQL. Stop this stack with `./ha/trial ./ha/ctl stop`. Keep generated traffic off during measurement. The runner refuses to overwrite a fault timeline. It records pressure counters from the Linux VM, runs the same 11 outages, repeats the original 90-second fetch workload and audits all nodes. The report exits nonzero for throughput at or below 2,400, a gap of at least 6,334 ms or any rejoin at or above 30 seconds. Check the integrity results separately.
+
+The overlay caps each PostgreSQL container at 1 GiB and bounds each broker at 640 MiB with a 256 MiB maximum Java heap. A Go metadata probe checks partition leadership, ISR membership and minimum ISR without launching Java for each poll. PostgreSQL uses open_datasync on Linux with synchronous commit and a 45-second checkpoint interval. New payments tables reserve 20% of each page for updates. On an existing trial the equivalent table change is `ALTER TABLE payments SET (fillfactor=80)`, which only affects future page allocation.
+
+### Isolated capacity check
+
+For a separate 90-second check, leave the independent development stack on port 8080 stopped. The recorded run kept all HA components on port 19080, including Kafka and synchronous replication. Use an idle compiled trial with generated traffic paused, after the audit has finished.
+
+```sh
+CARDNET_RESULTS=results/my-capacity ./ha/trial ./ha/isolated.sh
+```
+
+This runs serial VACUUM ANALYZE on the hot tables, requests a checkpoint, waits 12 seconds and runs the unchanged benchmark. Setup time is excluded. The isolated script has its own throughput assertion. It does not override the immediate post-fault result. Keep the two numbers separate. The [raw series](../results/ha7/isolated.jsonl) records 10-second windows and the aggregate. To reconcile after extra benchmarks, copy the original soak.jsonl into a fresh results directory under the repo and run `CARDNET_RESULTS=results/my-recheck ./ha/trial node ha/verify.mjs` with that directory selected.
 
 ## Run from the repository root
 
@@ -36,7 +62,7 @@ The two HTTP HAProxy processes (http1 and http2) share the network namespace of 
 
 Worker and worker2 use the same election mechanism with a separate volume. Only the owner initializes schema, runs simulated traffic, publishes the outbox, consumes Kafka and listens on the private batch socket. The simulation switch is persisted. NO_TRAFFIC only supplies its initial value. On takeover the new worker resumes at the committed cursor. A crash after publication can cause redelivery. The transactional inbox deduplicates these events.
 
-The shared writer combines concurrent requests from all three APIs into a single batch. The PostgreSQL procedure acquires locks in sorted order and checks request keys and prior state. When the socket cannot be opened, API instances use their own database batches. An interrupted call returns a retryable error. A bounded snapshot cache avoids a read on immediate capture or reversal. A conditional SQL update still requires Authorized. Redis receives best-effort cache writes after commit. A missing hint or cache entry always goes through PostgreSQL.
+The shared writer combines concurrent requests from all three APIs into a single batch. The PostgreSQL procedure takes one transaction advisory lock for the batch, including when API instances fall back to local writes, and checks request keys and prior state. When the socket cannot be opened, API instances use their own database batches. An interrupted call returns a retryable error. A bounded snapshot cache avoids a read on immediate capture or reversal. A conditional SQL update still requires Authorized. Redis receives best-effort cache writes after commit. A missing hint or cache entry always goes through PostgreSQL.
 
 Run `node ha/check.mjs` to see active owners. Owner files are diagnostic and may be stale during transitions. The fault runner stops the active process container, requires a new owner and successful requests while the old one is down, and confirms the worker cursor advances. The proxy and worker tests cover stopped processes. A hung process can hold a lock indefinitely. Losing a namespace holder, shared volume or Docker host can still interrupt service. Keep both namespace holders running and recreate their dependent proxies if the holders are replaced.
 

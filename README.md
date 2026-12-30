@@ -23,22 +23,19 @@ The browser edition compiles the Go payment rules to WebAssembly. Data stays in 
 
 ## Performance and fault testing
 
-The [benchmark report](results/ha6/report.md) separates paced traffic from unpaced capacity. Each operation is a successful API call. One payment lifecycle takes several calls.
+The [latest trial](results/ha7/report.md) used 12 Node fetch clients, random UUIDv4 keys and three API replicas behind HAProxy. Each operation is one successful API call. The simulator generates synthetic payments. All timings are measurements from a single Docker Desktop host.
 
-| Workload | Clients | Operations/s | p99 |
-|---|---:|---:|---:|
-| Unpaced, random UUIDs | 12 | 1,632 | 33.98 ms |
-| Unpaced, ordered UUIDs | 12 | 2,190 | 21.83 ms |
-| Unpaced, ordered UUIDs with node:http | 12 | 2,729 | 19.08 ms |
-| Follow-up, ordered UUIDs with fetch | 12 | 1,954 | 27.00 ms |
-| Unpaced capacity, ordered UUIDs | 64 | 3,567 | 81.05 ms |
-| 30 minutes with 11 outages | 12 | 474 | 53.50 ms |
+| Workload | Calls | Operations/s | p95 | p99 |
+|---|---:|---:|---:|---:|
+| 30 minutes with 11 outages | 875,180 | 486 | 12.10 ms | 28.52 ms |
+| 90 seconds unpaced, isolated after maintenance | 220,168 | 2,446 | 9.01 ms | 14.92 ms |
+| 90 seconds unpaced after recovery | 163,542 | 1,817 | 13.50 ms | 26.36 ms |
 
-The native HTTP trial used keep-alive and the same proxy, request payloads and state checks as the fetch trials. These are single-host measurements. See [reproduction instructions](ha/README.md#reproduce-the-12-client-throughput-test).
+All 175,036 five-step payment lifecycles completed with 66 request retries and zero terminal errors. All three database copies matched the client records. [Kafka reconciliation](results/ha7/tests.txt) matched 2,056,396 distinct events across all workloads, including prior traffic. The consumer skipped 306 duplicate deliveries at that point. After the isolated benchmark, the [final audit](results/ha7/isolated/tests.txt) matched 1,092,339 payments and 2,709,896 distinct events with 711 duplicate deliveries skipped.
 
-The failure run completed 853,700 calls across 170,740 payments with 123 retries and zero terminal errors. Every acknowledged operation matched all three database copies. One replica rejoin exceeded its 30-second target. The longest completion gap fell from 8.47 to 6.33 seconds. The [incident analysis](ha/availability.md) explains what the routing fix covers and where the shared Docker host still matters.
+The longest gap between successes was **2.75 seconds**, down from 6.33 seconds in the [previous run](results/ha6/report.md). The three database rejoins took 27.23, 4.92 and 7.96 seconds. This trial used fresh volumes with less historical data. See [incident analysis](ha/availability.md) and [reproduction steps](ha/README.md#reproduce-the-compiled-trial).
 
-The main index optimization was client-side. Time-ordered UUIDv7 keys kept new entries near each other in the durable idempotency index. In two 64-client trials, total WAL per call fell from 5,413 to 1,912 bytes. Both trials included one checkpoint. Existing random keys continue to work.
+The unpaced workload pairs authorization and reversal. The isolated measurement exceeded 2,400 ops/s after a serial vacuum and checkpoint with the separate development stack stopped. All HA replicas stayed online. The immediate post-fault measurement missed the 2,400 ops/s objective. See the [earlier comparison](results/ha6/report.md) for other clients and key formats.
 
 ## Run locally
 
@@ -72,7 +69,7 @@ curl -H 'Idempotency-Key: example-001' -H 'Content-Type: application/json' \
 
 Amount is minor units. Merchant indexes the merchants array in GET /api/state. Use card 4242 or 8156. Send subsequent POSTs with a fresh key and {"ID":"<returned ID>","Action":"Capture"}. Other actions are Clear, Settle, Reverse, Refund and Chargeback. Replay the same key and payload for the original response. Changed payloads conflict. A new authorization key represents a new purchase. The UI attempts up to three times on network or server failures.
 
-PostgreSQL takes a transaction advisory lock per idempotency key. Transitions update the payment only if its status still matches the version used to compute the journal. Authorizations reserve available credit with a conditional update of the card exposure row. A reversal, refund or chargeback releases it in the same transaction as the payment state, journal and outbox event. The first upgraded start backfills exposure from existing payments. Stop older writers before upgrading. Redis caches responses for one minute. Cache failures trigger a three-second bypass. Database failures on new writes return HTTP 503. Retry with the same key to resolve ambiguous commits. PostgreSQL retains replay records. Kafka topic payments gets at-least-once snapshots keyed by event ID. The publisher sends up to 256 events together and removes only acknowledged IDs from the outbox. The status consumer deduplicates by event ID before updating downstream totals. The broker is ephemeral and the payment API runs independently of delivery. This single-instance development system has no authentication. Never enter real card data.
+PostgreSQL takes a transaction advisory lock per write batch, including fallback writers. Transitions update the payment only if its status still matches the version used to compute the journal. Authorizations reserve available credit with a conditional update of the card exposure row. A reversal, refund or chargeback releases it in the same transaction as the payment state, journal and outbox event. The first upgraded start backfills exposure from existing payments. Stop older writers before upgrading. Redis caches responses for one minute. Cache failures trigger a three-second bypass. Database failures on new writes return HTTP 503. Retry with the same key to resolve ambiguous commits. PostgreSQL retains replay records. Kafka topic payments gets at-least-once snapshots keyed by event ID. The publisher sends up to 256 events together and removes only acknowledged IDs from the outbox. The status consumer deduplicates by event ID before updating downstream totals. The broker is ephemeral and the payment API runs independently of delivery. This single-instance development system has no authentication. Never enter real card data.
 
 ## Durable writes and delivery
 
