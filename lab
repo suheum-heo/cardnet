@@ -1,0 +1,3 @@
+#!/bin/sh
+export CARDNET_PORT=18080
+exec docker compose -p "cardnetlab${LAB_SUFFIX:-}" "$@"

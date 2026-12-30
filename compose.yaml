@@ -1,0 +1,43 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: "${CARDNET_DB_PASSWORD:?Run ./init-lab.sh before starting CardNet}"
+    volumes: [data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+  redis:
+    image: redis:7-alpine
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+  app:
+    restart: on-failure
+    image: golang:1.25-alpine
+    environment:
+      PGPASSWORD: "${CARDNET_DB_PASSWORD:?Run ./init-lab.sh before starting CardNet}"
+    working_dir: /app
+    volumes: [".:/app", "mod:/go", "build:/root/.cache/go-build"]
+    command: go run .
+    ports: ["127.0.0.1:${CARDNET_PORT:-8080}:8080"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      kafka:
+        condition: service_started
+volumes:
+  data:
+  mod:
+    name: cardnet-mod
+  build:
+    name: cardnet-build

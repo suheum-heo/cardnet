@@ -1,0 +1,13 @@
+node_modules/
+public/
+.DS_Store
+site/
+.impeccable/
+.env*
+*.pem
+*.key
+*.log
+*.err
+*.diff
+__pycache__/
+ha/patroni.yml

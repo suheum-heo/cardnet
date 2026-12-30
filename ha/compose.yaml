@@ -1,0 +1,215 @@
+x-pg: &pg
+  image: cardnet-patroni:wal16
+  build: .
+  depends_on: [etcd1, etcd2, etcd3]
+  restart: on-failure
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "http://localhost:8008/health"]
+    interval: 3s
+    retries: 30
+x-broker: &broker
+  image: apache/kafka:3.9.1
+  environment: &env
+    KAFKA_PROCESS_ROLES: broker,controller
+    KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+    KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+    KAFKA_CONTROLLER_QUORUM_VOTERS: 1@k1:9093,2@k2:9093,3@k3:9093
+    KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+    KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+    KAFKA_MIN_INSYNC_REPLICAS: 2
+    KAFKA_UNCLEAN_LEADER_ELECTION_ENABLE: "false"
+    KAFKA_LOG_DIRS: /var/lib/kafka/data
+    KAFKA_HEAP_OPTS: "-Xms192m -Xmx384m"
+    CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+services:
+  guard:
+    image: cardnet-patroni:wal16
+    entrypoint: ["python3","/opt/cardnet/guard.py"]
+    depends_on: [pg1, pg2, pg3]
+    restart: on-failure
+    volumes: [fence:/fence]
+  etcd1:
+    image: quay.io/coreos/etcd:v3.5.21
+    entrypoint: /usr/local/bin/etcd
+    command: >-
+      --name etcd1 --data-dir /data
+      --initial-advertise-peer-urls http://etcd1:2380
+      --listen-peer-urls http://0.0.0.0:2380
+      --listen-client-urls http://0.0.0.0:2379
+      --advertise-client-urls http://etcd1:2379
+      --initial-cluster etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
+    volumes: [e1:/data]
+  pg1:
+    <<: *pg
+    environment:
+      PATRONI_NAME: pg1
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg1:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg1:5432
+    volumes: [archive:/archive, fence:/fence, pg1:/var/lib/postgresql/data, "./patroni.yml:/etc/cardnet.yml:ro"]
+  k1:
+    <<: *broker
+    environment:
+      <<: *env
+      KAFKA_NODE_ID: 1
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://k1:9092
+    volumes: [k1:/var/lib/kafka/data]
+  etcd2:
+    image: quay.io/coreos/etcd:v3.5.21
+    entrypoint: /usr/local/bin/etcd
+    command: >-
+      --name etcd2 --data-dir /data
+      --initial-advertise-peer-urls http://etcd2:2380
+      --listen-peer-urls http://0.0.0.0:2380
+      --listen-client-urls http://0.0.0.0:2379
+      --advertise-client-urls http://etcd2:2379
+      --initial-cluster etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
+    volumes: [e2:/data]
+  pg2:
+    <<: *pg
+    environment:
+      PATRONI_NAME: pg2
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg2:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg2:5432
+    volumes: [archive:/archive, fence:/fence, pg2:/var/lib/postgresql/data, "./patroni.yml:/etc/cardnet.yml:ro"]
+  k2:
+    <<: *broker
+    environment:
+      <<: *env
+      KAFKA_NODE_ID: 2
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://k2:9092
+    volumes: [k2:/var/lib/kafka/data]
+  etcd3:
+    image: quay.io/coreos/etcd:v3.5.21
+    entrypoint: /usr/local/bin/etcd
+    command: >-
+      --name etcd3 --data-dir /data
+      --initial-advertise-peer-urls http://etcd3:2380
+      --listen-peer-urls http://0.0.0.0:2380
+      --listen-client-urls http://0.0.0.0:2379
+      --advertise-client-urls http://etcd3:2379
+      --initial-cluster etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
+    volumes: [e3:/data]
+  pg3:
+    <<: *pg
+    environment:
+      PATRONI_NAME: pg3
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg3:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg3:5432
+    volumes: [archive:/archive, fence:/fence, pg3:/var/lib/postgresql/data, "./patroni.yml:/etc/cardnet.yml:ro"]
+  k3:
+    <<: *broker
+    environment:
+      <<: *env
+      KAFKA_NODE_ID: 3
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://k3:9092
+    volumes: [k3:/var/lib/kafka/data]
+  # Stable Docker endpoints. Neither namespace holder forwards traffic.
+  db: &endpoint
+    image: golang:1.25-alpine
+    restart: unless-stopped
+    command: ["sh","-ec","chown 99:99 /run/cardnet; exec sleep infinity"]
+    volumes: ["proxylocks:/run/cardnet"]
+    healthcheck:
+      test: ["CMD-SHELL","test $$(stat -c %u /run/cardnet) = 99"]
+      interval: 15s
+      start_period: 5s
+      start_interval: 1s
+      retries: 15
+  lb:
+    <<: *endpoint
+    ports: ["127.0.0.1:19080:8080"]
+  db1: &dbproxy
+    image: haproxy:3.0-alpine
+    restart: unless-stopped
+    network_mode: service:db
+    environment: {INSTANCE: db1}
+    depends_on:
+      db: {condition: service_healthy}
+      pg1: {condition: service_started}
+      pg2: {condition: service_started}
+      pg3: {condition: service_started}
+    volumes: ["./haproxy.cfg:/etc/proxy.cfg:ro","./active.sh:/active.sh:ro","proxylocks:/run/cardnet"]
+    entrypoint: ["sh","/active.sh","db","haproxy","-db","-dR","-f","/etc/proxy.cfg"]
+  db2:
+    <<: *dbproxy
+    environment: {INSTANCE: db2}
+  http1: &httpproxy
+    <<: *dbproxy
+    network_mode: service:lb
+    environment: {INSTANCE: http1}
+    depends_on:
+      lb: {condition: service_healthy}
+      app: {condition: service_started}
+      app2: {condition: service_started}
+      app3: {condition: service_started}
+    volumes: ["./http.cfg:/etc/proxy.cfg:ro","./active.sh:/active.sh:ro","proxylocks:/run/cardnet"]
+    entrypoint: ["sh","/active.sh","http","haproxy","-db","-dR","-f","/etc/proxy.cfg"]
+  http2:
+    <<: *httpproxy
+    environment: {INSTANCE: http2}
+  redis:
+    image: redis:7-alpine
+    command: redis-server --save "" --maxmemory 128mb --maxmemory-policy allkeys-lru
+  worker: &worker
+    image: golang:1.25-alpine
+    working_dir: /app
+    restart: on-failure
+    volumes: ["..:/app", "mod:/go", "build:/root/.cache/go-build","writer:/run/cardnet"]
+    environment: &worker_env
+      PGPASSWORD: "${CARDNET_DB_PASSWORD:?Run ./init-lab.sh before starting CardNet}"
+      GOMAXPROCS: "3"
+      INSTANCE: worker
+      WRITER_SOCKET: /run/cardnet/writer.sock
+      KAFKA_BROKERS: k1:9092,k2:9092,k3:9092
+      NO_TRAFFIC: "1"
+    command: ["sh","-ec","go build -o /tmp/server .; exec sh ha/active.sh worker /tmp/server"]
+    healthcheck:
+      test: ["CMD-SHELL", 'if [ -n "$$INSTANCE" ] && [ "$$(cat /run/cardnet/worker.owner)" != "$$INSTANCE" ]; then test -x /tmp/server; else wget -qO- http://127.0.0.1:8080/ready; fi']
+      interval: 2s
+      timeout: 2s
+      retries: 60
+    depends_on:
+      db1: {condition: service_started}
+      db2: {condition: service_started}
+      redis: {condition: service_started}
+      pg1: {condition: service_healthy}
+      pg2: {condition: service_healthy}
+      pg3: {condition: service_healthy}
+      k1: {condition: service_started}
+      k2: {condition: service_started}
+      k3: {condition: service_started}
+  worker2:
+    <<: *worker
+    environment:
+      <<: *worker_env
+      INSTANCE: worker2
+  app: &api
+    <<: *worker
+    command: ["go","run","."]
+    environment:
+      PGPASSWORD: "${CARDNET_DB_PASSWORD:?Run ./init-lab.sh before starting CardNet}"
+      GOMAXPROCS: "2"
+      API_ONLY: "1"
+      FORWARD_WRITES: /run/cardnet/writer.sock
+      KAFKA_BROKERS: k1:9092,k2:9092,k3:9092
+    depends_on:
+      worker: {condition: service_started}
+      worker2: {condition: service_started}
+  app2: *api
+  app3: *api
+volumes:
+  proxylocks: {}
+  writer: {}
+  archive: {}
+  fence: {}
+  mod: {}
+  build: {}
+  pg1: {}
+  pg2: {}
+  pg3: {}
+  e1: {}
+  e2: {}
+  e3: {}
+  k1: {}
+  k2: {}
+  k3: {}
